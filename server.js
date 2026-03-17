@@ -234,7 +234,7 @@ app.get('/', (req, res) => {
         .status-success { display: block !important; border-color: var(--primary); color: var(--primary); }
         .status-error { display: block !important; border-color: #ef4444; color: #ef4444; background: rgba(239, 68, 68, 0.05); }
 
-        .leads-table-container { overflow-x: auto; }
+        .interactions-table-container { overflow-x: auto; }
 
         table {
           width: 100%;
@@ -312,18 +312,18 @@ app.get('/', (req, res) => {
 
           <div class="card">
             <h2 class="card-title">
-              Data
+              Interactions
             </h2>
-            <div class="leads-table-container">
+            <div class="interactions-table-container">
               <table>
                 <thead>
                   <tr>
-                    <th>Name</th>
-                    <th>Contact</th>
-                    <th>Query</th>
+                    <th>Summary</th>
+                    <th>Type</th>
+                    <th>Details</th>
                   </tr>
                 </thead>
-                <tbody id="leadsTableBody">
+                <tbody id="interactionsTableBody">
                   <tr><td colspan="3" class="empty-state">Awaiting technical feed...</td></tr>
                 </tbody>
               </table>
@@ -411,27 +411,27 @@ app.get('/', (req, res) => {
         const phoneNumberInput = document.getElementById('phoneNumber');
         const submitBtn = document.getElementById('submitBtn');
         const statusDiv = document.getElementById('status');
-        const leadsTableBody = document.getElementById('leadsTableBody');
+        const interactionsTableBody = document.getElementById('interactionsTableBody');
 
-        async function fetchLeads() {
+        async function fetchInteractions() {
           try {
-            const res = await fetch('/api/leads');
-            const leads = await res.json();
+            const res = await fetch('/api/interactions');
+            const interactions = await res.json();
             
-            if (leads.length === 0) {
-              leadsTableBody.innerHTML = '<tr><td colspan="3" class="empty-state">Feed Idle. System Online.</td></tr>';
+            if (interactions.length === 0) {
+              interactionsTableBody.innerHTML = '<tr><td colspan="3" class="empty-state">Feed Idle. System Online.</td></tr>';
               return;
             }
 
-            leadsTableBody.innerHTML = leads.reverse().map(lead => \`
+            interactionsTableBody.innerHTML = interactions.reverse().map(item => \`
               <tr>
-                <td><strong>\${lead.name}</strong></td>
-                <td><small style="color: #6b7280; font-family: var(--font-mono)">\${lead.phoneNumber}</small></td>
-                <td><span class="badge">\${lead.course}</span></td>
+                <td><strong>\${item.summary}</strong></td>
+                <td><small style="color: #6b7280; font-family: var(--font-mono)">\${item.interaction_type}</small></td>
+                <td><span class="badge">\${item.details}</span></td>
               </tr>
             \`).join('');
           } catch (err) {
-            leadsTableBody.innerHTML = '<tr><td colspan="3" class="empty-state">Data Feed Interrupted. Retrying...</td></tr>';
+            interactionsTableBody.innerHTML = '<tr><td colspan="3" class="empty-state">Data Feed Interrupted. Retrying...</td></tr>';
           }
         }
 
@@ -465,12 +465,12 @@ app.get('/', (req, res) => {
           } finally {
             submitBtn.disabled = false;
             submitBtn.innerText = 'Execute Call';
-            fetchLeads();
+            fetchInteractions();
           }
         });
 
-        fetchLeads();
-        setInterval(fetchLeads, 15000);
+        fetchInteractions();
+        setInterval(fetchInteractions, 15000);
       </script>
     </body>
     </html>
@@ -514,16 +514,16 @@ app.post('/api/call', async (req, res) => {
   }
 });
 
-app.get('/api/leads', (req, res) => {
-  const leadsFile = 'leads.json';
-  if (fs.existsSync(leadsFile)) {
+app.get('/api/interactions', (req, res) => {
+  const recordsFile = 'interactions.json';
+  if (fs.existsSync(recordsFile)) {
     try {
-      const data = fs.readFileSync(leadsFile, 'utf8');
-      const leads = JSON.parse(data);
-      res.json(leads);
+      const data = fs.readFileSync(recordsFile, 'utf8');
+      const records = JSON.parse(data);
+      res.json(records);
     } catch (err) {
-      console.error('Error reading leads file:', err);
-      res.status(500).json({ error: 'Failed to parse leads data' });
+      console.error('Error reading interactions file:', err);
+      res.status(500).json({ error: 'Failed to parse interaction data' });
     }
   } else {
     res.json([]);
@@ -603,20 +603,20 @@ app.ws('/twilio/stream', async (ws, req) => {
 
       console.log("Asking Gemini...");
       const requestConfig = {
-        systemInstruction: "Your name is Avira. You are a friendly, enthusiastic, and human-like representative for Soundabode Academy. When the call starts, you MUST immediately introduce yourself by saying something like 'Hi! This is Avira from Soundabode Academy. Who do I have the pleasure of speaking with today?' or similar. Be very warm and natural. Your goal is to collect three pieces of information: their Name, Phone Number, and the Course they are interested in. Ask these naturally over the course of the conversation, not all at once. Once you have all three pieces of information, you MUST use the 'storeLead' tool to save their details.",
+        systemInstruction: "Your name is Avira. You are a highly professional, efficient, and helpful AI Personal Assistant. Your goal is to assist the user with their verbal requests, take detailed messages, and manage communications. When the call starts, introduce yourself warmly and ask how you can help. If the user provides information to be saved or a message to be recorded, use the 'recordInteraction' tool to log it.",
         tools: [{
           functionDeclarations: [
             {
-              name: "storeLead",
-              description: "Store a prospective student's information.",
+              name: "recordInteraction",
+              description: "Record a message, note, or information provided by the user.",
               parameters: {
                 type: "OBJECT",
                 properties: {
-                  name: { type: "STRING" },
-                  phoneNumber: { type: "STRING" },
-                  course: { type: "STRING" }
+                  summary: { type: "STRING" },
+                  interaction_type: { type: "STRING", enum: ["message", "note", "task", "other"] },
+                  details: { type: "STRING" }
                 },
-                required: ["name", "phoneNumber", "course"]
+                required: ["summary", "interaction_type", "details"]
               }
             }
           ]
@@ -631,18 +631,18 @@ app.ws('/twilio/stream', async (ws, req) => {
 
       if (response.functionCalls && response.functionCalls.length > 0) {
         const call = response.functionCalls[0];
-        if (call.name === 'storeLead') {
-          const { name, phoneNumber, course } = call.args;
-          console.log(`[LEAD SAVED] Name: ${name}, Phone: ${phoneNumber}, Course: ${course}`);
+        if (call.name === 'recordInteraction') {
+          const { summary, interaction_type, details } = call.args;
+          console.log(`[INTERACTION RECORDED] Type: ${interaction_type}, Summary: ${summary}`);
 
-          const lead = { name, phoneNumber, course, timestamp: new Date().toISOString() };
-          const leadsFile = 'leads.json';
-          let leads = [];
-          if (fs.existsSync(leadsFile)) {
-            leads = JSON.parse(fs.readFileSync(leadsFile, 'utf8'));
+          const record = { summary, interaction_type, details, timestamp: new Date().toISOString() };
+          const recordsFile = 'interactions.json';
+          let records = [];
+          if (fs.existsSync(recordsFile)) {
+            records = JSON.parse(fs.readFileSync(recordsFile, 'utf8'));
           }
-          leads.push(lead);
-          fs.writeFileSync(leadsFile, JSON.stringify(leads, null, 2));
+          records.push(record);
+          fs.writeFileSync(recordsFile, JSON.stringify(records, null, 2));
 
           chatHistory.push({
             role: 'model',
@@ -659,46 +659,35 @@ app.ws('/twilio/stream', async (ws, req) => {
       }
 
       const assistantReply = response.text;
-      if (assistantReply) {
+        if (assistantReply) {
         console.log(`Gemini: ${assistantReply}`);
         chatHistory.push({ role: 'model', parts: [{ text: assistantReply }] });
-        await sendToElevenLabs(assistantReply);
+        await sendToDeepgram(assistantReply);
       }
     } catch (err) {
       console.error("Gemini Error:", err);
     }
   };
-
-
-  // 3. ElevenLabs Text-to-Speech Streaming logic
-  const sendToElevenLabs = async (text) => {
+  // 3. Deepgram Aura Text-to-Speech logic
+  const sendToDeepgram = async (text) => {
     try {
-      const VOICE_ID = process.env.ELEVENLABS_VOICE_ID || 'Xb7hH8MSUJpSbSDYk0k2';
-      const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY;
+      const response = await deepgram.speak.request(
+        { text },
+        {
+          model: 'aura-asteria-en',
+          encoding: 'mulaw',
+          container: 'none',
+          sample_rate: 8000,
+        }
+      );
 
-      if (!ELEVENLABS_API_KEY) {
-        console.error("Missing ELEVENLABS_KEY");
+      const stream = await response.getStream();
+      if (!stream) {
+        console.error('Deepgram TTS Error: Failed to get stream');
         return;
       }
 
-      const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${VOICE_ID}/stream?output_format=ulaw_8000`, {
-        method: 'POST',
-        headers: {
-          'xi-api-key': ELEVENLABS_API_KEY,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          text,
-          model_id: "eleven_turbo_v2_5"
-        })
-      });
-
-      if (!response.ok) {
-        console.error('ElevenLabs TTS Error:', await response.text());
-        return;
-      }
-
-      const reader = response.body.getReader();
+      const reader = stream.getReader();
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -715,7 +704,7 @@ app.ws('/twilio/stream', async (ws, req) => {
         }
       }
     } catch (err) {
-      console.error('ElevenLabs Error:', err.message);
+      console.error('Deepgram TTS Error:', err.message);
     }
   };
 
@@ -730,7 +719,7 @@ app.ws('/twilio/stream', async (ws, req) => {
         console.log(`Call Stream Started: ${streamSid}`);
 
         // Trigger the AI to give its welcome greeting
-        processAIResponse("Hi, I am calling to inquire.");
+        processAIResponse("Hello, I am ready to assist.");
       }
 
       if (message.event === 'media') {
